@@ -12,9 +12,13 @@ A [Claude Code](https://claude.com/claude-code) skill that finds and clears the 
   <img src="assets/storage-after.png" alt="macOS Storage settings showing 424.96 GB available of 994.66 GB" width="640">
 </p>
 
+<p align="center">
+  <img src="assets/storage-breakdown.png" alt="macOS storage breakdown: 574.2 GB of 994.66 GB used, 420.46 GB free" width="640">
+</p>
+
 <p align="center"><em>From about 122 GB free to 425 GB on a 1 TB Mac.</em></p>
 
-> The chart uses free space measured before and after; the screenshot was taken afterwards. Both are from the hands-on cleanup session that this skill was built from. That session also removed things the script won't touch, such as an old 88 GB Docker Desktop disk. Your result depends on what's on your Mac.
+> The chart uses free space measured before and after; the screenshots were taken afterwards, a couple of minutes apart, so their numbers differ slightly. They are all from the hands-on cleanup session that this skill was built from. That session also removed things the script won't touch, such as an old 88 GB Docker Desktop disk. Your result depends on what's on your Mac.
 
 ## Install
 
