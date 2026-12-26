@@ -4,10 +4,8 @@ import argparse, glob, json, os, re, shutil, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 
 H = os.path.expanduser("~")
-CONF = os.path.expanduser(os.environ.get("CLEAN_CONFIG", "~/.config/clean-my-mac/config.json"))
-conf = json.load(open(CONF)) if os.path.exists(CONF) else {}
-ROOTS = [os.path.realpath(os.path.expanduser(p)) for p in conf.get("roots", [])]
-KEEP = tuple(conf.get("keep", []))  # folder names that need an explicit request
+GUESS = ("Workspace", "SourceCode", "Projects", "Developer", "Code", "code", "dev", "src", "repos", "GitHub", "Documents/GitHub")
+ROOTS = []  # set by set_roots()
 PLAN = os.environ.get("CLEAN_PLAN", f"{H}/Library/Caches/clean-my-mac/plan.json")
 DD = f"{H}/Library/Developer/Xcode/DerivedData"
 XCT = f"{H}/Library/Developer/XCTestDevices"
@@ -27,6 +25,15 @@ REPORT = {
     "Kiri (container + volume)": f"{H}/Library/Application Support/Kiri",
     "Docker Desktop": f"{H}/Library/Containers/com.docker.docker/Data/vms",
 }
+
+def set_roots(given=None):
+    paths = given or [p for p in (f"{H}/{n}" for n in GUESS) if os.path.isdir(p)]
+    real = dict.fromkeys(os.path.realpath(os.path.expanduser(p)) for p in paths)
+    ROOTS[:] = [p for p in real if p != H and not any(p.startswith(q + os.sep) for q in real)]
+
+def project_of(path):
+    """Folder that owns a build/dependency directory."""
+    return re.split(r"/(?:build|\.build|target|\.next|\.dart_tool|\.gradle|node_modules|\.?venv)(?:/|$)", path)[0]
 
 def run(*c, t=60):
     try:
@@ -113,7 +120,7 @@ def verify_project(d, group):
     g = git_problem(d)
     if g: return g
     if group != "deps" and "node_modules" not in d and has_release(d): return "có bản phát hành bên trong"
-    owner = re.split(r"/(?:build|\.build|target|\.next|\.dart_tool|\.gradle|node_modules|\.?venv)(?:/|$)", d)[0]
+    owner = project_of(d)
     for name, cwd in procs()[1]:
         if (name in BUILDERS or name in RUNTIMES or name.lower().startswith("python")) and (cwd + "/").startswith(owner + "/"):
             return f"đang được {name} dùng"
@@ -136,7 +143,7 @@ AVD_FILES = ("userdata-qemu.img", "userdata-qemu.img.qcow2", "cache.img", "cache
 
 def scan():
     items = []
-    if not ROOTS: print(f"Chưa khai báo thư mục project (roots) trong {CONF}: bỏ qua nhóm build và deps.")
+    if not ROOTS: print("Không thấy thư mục project, dùng --roots để chỉ định.")
     def add(group, target, size, note=""):
         items.append(dict(group=group, target=target, mb=round(size), note=note))
     with ThreadPoolExecutor(6) as ex:
@@ -148,7 +155,6 @@ def scan():
         f_avd = {a: ex.submit(mb, a) for a in glob.glob(f"{H}/.android/avd/*.avd")}
         big = [(g, p, f.result()) for (g, p), f in zip(found, f_sizes) if f.result() is None or f.result() >= MIN_MB]
         for (g, p, s), prob in zip(big, ex.map(lambda x: git_problem(x[1]), big)):
-            if any(f"/{k}/" in p + "/" for k in KEEP): g = "keep-apps"
             add("blocked" if prob else g, p, s or 0, prob or ("" if s is not None else "đo quá lâu, chưa rõ dung lượng"))
         if (f_xct.result() or 0) >= MIN_MB: add("xctest", XCT, f_xct.result())
         if (f_dd.result() or 0) >= MIN_MB: add("derived", DD, f_dd.result())
@@ -167,7 +173,7 @@ def scan():
     items.sort(key=lambda x: (x["group"], -x["mb"]))
     for n, x in enumerate(items, 1): x["id"] = n
     os.makedirs(os.path.dirname(PLAN), exist_ok=True)
-    json.dump({"time": time.time(), "items": items}, open(PLAN, "w"), ensure_ascii=False)
+    json.dump({"time": time.time(), "roots": ROOTS, "items": items}, open(PLAN, "w"), ensure_ascii=False)
     print(f"Ổ trống: {df():.0f} GB")
     for g in dict.fromkeys(x["group"] for x in items):
         xs = [x for x in items if x["group"] == g]
@@ -175,6 +181,33 @@ def scan():
         for x in xs[:40]:
             print(f"  [{x['id']}] {x['mb']}MB  {x['target'].replace(H, '~')}" + (f"  ({x['note']})" if x["note"] else ""))
         if len(xs) > 40: print(f"  ... và {len(xs)-40} mục nhỏ hơn")
+    size, seen = {}, {}
+    for x in items:
+        if x["group"] in ("build", "deps"):
+            n = top(x)
+            size[n] = size.get(n, 0) + x["mb"]
+            seen[n] = max(seen.get(n, 0), last_active(x))
+    print("\n## Hỏi user muốn GIỮ project nào (truyền vào --keep)")
+    for n, m in sorted(size.items(), key=lambda t: -seen[t[0]]):
+        days = int((time.time() - seen[n]) / 86400)
+        print(f"  {n}: {m}MB, hoạt động {'trong 24 giờ qua' if days < 1 else f'{days} ngày trước'}" + (" <- có thể đang làm" if days < 7 else ""))
+
+def top(x):
+    """Project name shown in the keep question: first folders below the root, down to the project."""
+    root = next((q for q in ROOTS if x["target"].startswith(q + os.sep)), None)
+    if not root: return None
+    parts = os.path.relpath(project_of(x["target"]), root).split(os.sep)
+    here = root
+    for n, part in enumerate(parts):
+        here = os.path.join(here, part)
+        if os.path.exists(os.path.join(here, ".git")): return os.sep.join(parts[:n + 1])
+    return os.sep.join(parts[:2])
+
+def last_active(x):
+    """Latest commit/checkout or build time, as a hint for which project is in progress."""
+    git = run("git", "-C", os.path.dirname(x["target"]), "rev-parse", "--absolute-git-dir").stdout.strip()
+    paths = [x["target"]] + ([os.path.join(git, "logs", "HEAD")] if git else [])
+    return max((os.stat(p).st_mtime for p in paths if os.path.exists(p)), default=0)
 
 def rm(d):
     shutil.rmtree(d) if os.path.isdir(d) else os.remove(d)
@@ -183,7 +216,7 @@ def do(x, dry):
     """Verify once, then delete. Returns the reason when skipped."""
     g, t = x["group"], x["target"]
     if g in ("blocked", "report"): return x["note"] or "chỉ báo cáo"
-    if g in ("build", "deps", "keep-apps"):
+    if g in ("build", "deps"):
         kind = "deps" if os.path.basename(t) in ("node_modules", ".venv", "venv") else "build"
         why = verify_project(t, kind)
         if why or dry: return why
@@ -221,10 +254,20 @@ def clean(a):
     try: plan = json.load(open(PLAN))
     except OSError: sys.exit("Chưa có kết quả quét, chạy scan trước.")
     if time.time() - plan["time"] > 86400: sys.exit("Kết quả quét đã quá 24 giờ, chạy scan lại.")
+    if a.keep is None: sys.exit("Chưa hỏi user muốn giữ gì. Hỏi trước, rồi chạy lại với --keep ten1,ten2 (hoặc --keep none nếu không giữ gì).")
+    set_roots(plan["roots"])
+    keep = [] if a.keep.strip().lower() == "none" else [k.strip().lower() for k in a.keep.split(",") if k.strip()]
+    if not keep and a.keep.strip().lower() != "none": sys.exit("--keep đang trống: ghi tên cần giữ hoặc none.")
+    text = lambda x: (x["target"] + " " + x["note"]).lower()
+    lost = [k for k in keep if not any(k in text(x) for x in plan["items"])]
+    if lost: sys.exit(f"Không thấy mục nào khớp với: {', '.join(lost)}. Kiểm tra lại tên, chưa xóa gì.")
     ids = {int(i) for i in a.ids.split(",")} if a.ids else set()
     groups = set(a.group.split(",")) if a.group else set()
     todo = [x for x in plan["items"] if x["id"] in ids or x["group"] in groups]
-    if not todo: sys.exit("Không có mục nào khớp.")
+    held = [x for x in todo if any(k in text(x) for k in keep)]
+    todo = [x for x in todo if x not in held]
+    if held: print(f"GIỮ {len(held)} mục theo --keep, {sum(x['mb'] for x in held)/1024:.1f} GB")
+    if not todo: sys.exit("Không có mục nào để xóa.")
     before, ok = df(), []
     def one(x):
         try: return x, do(x, a.dry_run)
@@ -240,8 +283,13 @@ def clean(a):
 
 p = argparse.ArgumentParser()
 s = p.add_subparsers(dest="cmd", required=True)
-s.add_parser("scan")
+sc = s.add_parser("scan")
+sc.add_argument("--roots", help="thư mục chứa project, cách nhau bằng dấu phẩy")
 c = s.add_parser("clean")
-c.add_argument("--group"); c.add_argument("--ids"); c.add_argument("--dry-run", action="store_true")
+c.add_argument("--group"); c.add_argument("--ids"); c.add_argument("--keep", help="tên cần giữ, hoặc none"); c.add_argument("--dry-run", action="store_true")
 a = p.parse_args()
-scan() if a.cmd == "scan" else clean(a)
+if a.cmd == "scan":
+    set_roots(a.roots.split(",") if a.roots else None)
+    scan()
+else:
+    clean(a)

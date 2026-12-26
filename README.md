@@ -6,24 +6,19 @@ Skill cho [Claude Code](https://claude.com/claude-code) để dọn dung lượn
 
 ```bash
 git clone https://github.com/dungkhoai/clean-my-mac.git ~/.claude/skills/clean-my-mac
-mkdir -p ~/.config/clean-my-mac
-cat > ~/.config/clean-my-mac/config.json <<'JSON'
-{
-  "roots": ["~/Projects"],
-  "keep": ["ten-project-can-giu"]
-}
-JSON
 ```
 
-Sau đó nói với Claude "clean máy" hoặc gõ `/clean-my-mac`.
+Sau đó nói với Claude "clean máy" hoặc gõ `/clean-my-mac`. Trước khi xóa, Claude sẽ hỏi bạn muốn xóa nhóm nào và giữ lại project nào.
 
 ## Chạy trực tiếp
 
 ```bash
-python3 scripts/clean.py scan                           # chỉ đọc
-python3 scripts/clean.py clean --group build --dry-run  # thử, không xóa
-python3 scripts/clean.py clean --group build            # xóa thật
+python3 scripts/clean.py scan                                         # chỉ đọc
+python3 scripts/clean.py clean --group build --keep app-a --dry-run  # thử, không xóa
+python3 scripts/clean.py clean --group build --keep app-a            # xóa thật
 ```
+
+`--keep` là bắt buộc: ghi tên project cần giữ, hoặc `none`. Project nằm ở chỗ khác thì quét với `scan --roots ~/duong-dan`.
 
 Cần macOS và Python 3.9 trở lên.
 

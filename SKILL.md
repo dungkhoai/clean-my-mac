@@ -7,23 +7,25 @@ description: Dọn dung lượng ổ đĩa trên máy Mac này - folder build c�
 
 Các chỗ tốn dung lượng đã được tìm sẵn và nằm trong script, nên không cần dò lại ổ đĩa. Không đọc code của project: script nhận biết ngôn ngữ qua file cấu hình.
 
-## Cấu hình riêng của máy
-
-- `~/.config/clean-my-mac/config.json`: `roots` (thư mục chứa project) và `keep` (tên folder project cần giữ). Chưa có thì hỏi user thư mục project rồi tạo.
-- `~/.config/clean-my-mac/notes.md`: ghi chú riêng nếu có. Đọc trước khi đề xuất xóa.
-
 ## Quy trình
 
 1. **Quét** (chỉ đọc):
    ```bash
    python3 -I ~/.claude/skills/clean-my-mac/scripts/clean.py scan
    ```
-2. **Cho user xem** bảng theo nhóm: dung lượng, xóa thì mất gì. Hỏi **một lần** muốn xóa nhóm nào. Nếu user đã nói rõ nhóm cần xóa thì làm luôn, không hỏi lại.
+   Script tự tìm các thư mục project thường gặp trong home. Thiếu thì thêm `--roots ~/duong-dan,~/khac`. Nếu có `~/.config/clean-my-mac/notes.md` thì đọc, đó là ghi chú riêng của máy.
+2. **Hỏi user một lần, trước khi xóa**, gồm hai ý:
+   - Xóa nhóm nào? Kèm dung lượng và xóa thì mất gì.
+   - **Giữ lại project nào?** Đưa danh sách project ở cuối kết quả quét, nêu project có dấu `có thể đang làm` lên đầu và gợi ý giữ chúng. Hỏi lại mỗi lần chạy, không dùng câu trả lời của lần trước, vì project đang làm thay đổi theo thời gian.
+
+   Ý nào user đã nói rõ trong yêu cầu lần này thì không hỏi lại ý đó.
 3. **Xóa** các nhóm hoặc mục user chọn:
    ```bash
-   python3 -I ~/.claude/skills/clean-my-mac/scripts/clean.py clean --group build,xctest
-   python3 -I ~/.claude/skills/clean-my-mac/scripts/clean.py clean --ids 3,7
+   python3 -I ~/.claude/skills/clean-my-mac/scripts/clean.py clean --group build,xctest --keep app-a,app-b
+   python3 -I ~/.claude/skills/clean-my-mac/scripts/clean.py clean --ids 3,7 --keep none
    ```
+   `--keep` là bắt buộc và nhận một phần tên project hoặc tên simulator. Chỉ dùng `none` khi user nói không cần giữ gì. Tên không khớp mục nào thì script dừng, không xóa.
+
    Script tự kiểm tra lại từng mục ngay trước khi xóa, nên không cần tự verify thêm. Thêm `--dry-run` để chỉ thử. Lệnh có thể lâu: đặt timeout 600000.
 4. **Báo kết quả** bằng số `df` trước và sau, cùng các mục `SKIP` và lý do. Không cố xóa mục bị `SKIP` bằng cách khác; nói cho user quyết định.
 
@@ -33,8 +35,7 @@ Các chỗ tốn dung lượng đã được tìm sẵn và nằm trong script, 
 |---|---|---|
 | `build` | `.build`, `target`, `.next`, cache Xcode/Flutter/Gradle trong `build` | Build lại lâu hơn. Flutter cần `flutter pub get` |
 | `deps` | `node_modules`, `.venv`, `venv` | Phải cài lại package |
-| `keep-apps` | Project có tên trong `keep` của file cấu hình | User muốn giữ: chỉ xóa khi user nhắc đích danh |
-| `derived` | Xcode DerivedData, gồm cả của project trong `keep` | Build lại lâu hơn. Phải tắt Xcode trước |
+| `derived` | Xcode DerivedData, chung cho mọi project nên `--keep` không tách ra được: nói rõ điều này nếu user có project cần giữ | Build lại lâu hơn. Phải tắt Xcode trước |
 | `xctest` | Simulator bản sao do UI test song song tạo ra | Không mất gì đáng kể, Xcode tự tạo lại |
 | `sim` | Simulator đang tắt | Mất app và dữ liệu test trong máy đó |
 | `avd` | Android Emulator (giữ `sdcard.img`) | Mất app và dữ liệu test |
@@ -51,4 +52,4 @@ Các chỗ tốn dung lượng đã được tìm sẵn và nằm trong script, 
 
 ## Cập nhật
 
-Phát hiện chỗ tốn dung lượng mới thì thêm vào `scripts/clean.py`. Thông tin riêng của máy chỉ ghi vào `~/.config/clean-my-mac/`, không ghi vào skill.
+Phát hiện chỗ tốn dung lượng mới thì thêm vào `scripts/clean.py`. Thông tin riêng của máy chỉ ghi vào `~/.config/clean-my-mac/notes.md`, không ghi vào skill.
