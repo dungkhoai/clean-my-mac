@@ -72,3 +72,7 @@ python3 scripts/clean.py clean --group build --keep my-app           # delete
 ## Requirements
 
 macOS and Python 3.9 or later. Xcode, the Android SDK and Docker are optional.
+
+## License
+
+[MIT](LICENSE)
