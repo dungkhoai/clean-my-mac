@@ -17,7 +17,7 @@ RELEASE = (".xcarchive", ".ipa", ".aab")
 BUILDERS = {"cargo", "rustc", "xcodebuild", "swift-build", "swift-frontend", "dart", "flutter", "gradle"}
 RUNTIMES = {"node", "bun", "deno", "java", "next-server", "Python"}
 REPORT = {
-    "Xcode Archives (giữ dSYM)": f"{H}/Library/Developer/Xcode/Archives",
+    "Xcode Archives (holds dSYMs)": f"{H}/Library/Developer/Xcode/Archives",
     "iOS DeviceSupport": f"{H}/Library/Developer/Xcode/iOS DeviceSupport",
     "Gradle cache": f"{H}/.gradle/caches", "npm cache": f"{H}/.npm", "pub cache": f"{H}/.pub-cache",
     "CocoaPods cache": f"{H}/Library/Caches/CocoaPods",
@@ -96,11 +96,11 @@ def project_items():
 
 def git_problem(d):
     p, b = os.path.split(d)
-    if run("git", "-C", p, "rev-parse").returncode: return "không nằm trong git, không chắc tạo lại được"
+    if run("git", "-C", p, "rev-parse").returncode: return "not in a git repo, may not be reproducible"
     ls = run("git", "-C", p, "ls-files", "--", b)
-    if ls.returncode: return "không đọc được git"
-    if ls.stdout.strip(): return "có file đã commit vào git"
-    if run("git", "-C", p, "check-ignore", "-q", "--", b).returncode: return "không nằm trong .gitignore"
+    if ls.returncode: return "could not read git"
+    if ls.stdout.strip(): return "contains files committed to git"
+    if run("git", "-C", p, "check-ignore", "-q", "--", b).returncode: return "not covered by .gitignore"
 
 def procs():
     """[(program name, cwd)] - matched by program name, never by command line."""
@@ -115,15 +115,15 @@ def procs():
 
 def verify_project(d, group):
     real = os.path.realpath(d)
-    if real != d or not any(real.startswith(r + os.sep) for r in ROOTS): return "đường dẫn ngoài thư mục project"
-    if not os.path.isdir(d): return "không còn tồn tại"
+    if real != d or not any(real.startswith(r + os.sep) for r in ROOTS): return "path is outside the project roots"
+    if not os.path.isdir(d): return "no longer exists"
     g = git_problem(d)
     if g: return g
-    if group != "deps" and "node_modules" not in d and has_release(d): return "có bản phát hành bên trong"
+    if group != "deps" and "node_modules" not in d and has_release(d): return "contains a release build"
     owner = project_of(d)
     for name, cwd in procs()[1]:
         if (name in BUILDERS or name in RUNTIMES or name.lower().startswith("python")) and (cwd + "/").startswith(owner + "/"):
-            return f"đang được {name} dùng"
+            return f"in use by {name}"
 
 def sims():
     o = run("xcrun", "simctl", "list", "devices", "-j")
@@ -143,7 +143,7 @@ AVD_FILES = ("userdata-qemu.img", "userdata-qemu.img.qcow2", "cache.img", "cache
 
 def scan():
     items = []
-    if not ROOTS: print("Không thấy thư mục project, dùng --roots để chỉ định.")
+    if not ROOTS: print("No project folders found. Use --roots to set them.")
     def add(group, target, size, note=""):
         items.append(dict(group=group, target=target, mb=round(size), note=note))
     with ThreadPoolExecutor(6) as ex:
@@ -155,42 +155,42 @@ def scan():
         f_avd = {a: ex.submit(mb, a) for a in glob.glob(f"{H}/.android/avd/*.avd")}
         big = [(g, p, f.result()) for (g, p), f in zip(found, f_sizes) if f.result() is None or f.result() >= MIN_MB]
         for (g, p, s), prob in zip(big, ex.map(lambda x: git_problem(x[1]), big)):
-            add("blocked" if prob else g, p, s or 0, prob or ("" if s is not None else "đo quá lâu, chưa rõ dung lượng"))
+            add("blocked" if prob else g, p, s or 0, prob or ("" if s is not None else "timed out while measuring, size unknown"))
         if (f_xct.result() or 0) >= MIN_MB: add("xctest", XCT, f_xct.result())
         if (f_dd.result() or 0) >= MIN_MB: add("derived", DD, f_dd.result())
         for d in f_sim.result():
             s = d.get("dataPathSize", 0) / 2**20
             if s >= 500:
                 off = d["state"] == "Shutdown"
-                add("sim" if off else "blocked", d["udid"], s, d["name"] + ("" if off else " (đang chạy)"))
+                add("sim" if off else "blocked", d["udid"], s, d["name"] + ("" if off else " (running)"))
         for a, f in f_avd.items():
             if (f.result() or 0) >= 1024: add("avd", a, f.result())
         for i, s, tag, dig in f_doc.result():
             add("docker-images", i, int(s) / 1e6, (tag or "<none>") + (" - local build" if dig == "0" else ""))
         for k, f in f_rep.items():
             s = f.result()
-            if s is None or s >= 500: add("report", REPORT[k], s or 0, k + ("" if s is not None else " (đo quá lâu, chưa rõ)"))
+            if s is None or s >= 500: add("report", REPORT[k], s or 0, k + ("" if s is not None else " (timed out, size unknown)"))
     items.sort(key=lambda x: (x["group"], -x["mb"]))
     for n, x in enumerate(items, 1): x["id"] = n
     os.makedirs(os.path.dirname(PLAN), exist_ok=True)
     json.dump({"time": time.time(), "roots": ROOTS, "items": items}, open(PLAN, "w"), ensure_ascii=False)
-    print(f"Ổ trống: {df():.0f} GB")
+    print(f"Free space: {df():.0f} GB")
     for g in dict.fromkeys(x["group"] for x in items):
         xs = [x for x in items if x["group"] == g]
-        print(f"\n## {g}: {len(xs)} mục, {sum(x['mb'] for x in xs)/1024:.1f} GB")
+        print(f"\n## {g}: {len(xs)} items, {sum(x['mb'] for x in xs)/1024:.1f} GB")
         for x in xs[:40]:
             print(f"  [{x['id']}] {x['mb']}MB  {x['target'].replace(H, '~')}" + (f"  ({x['note']})" if x["note"] else ""))
-        if len(xs) > 40: print(f"  ... và {len(xs)-40} mục nhỏ hơn")
+        if len(xs) > 40: print(f"  ... and {len(xs)-40} smaller items")
     size, seen = {}, {}
     for x in items:
         if x["group"] in ("build", "deps"):
             n = top(x)
             size[n] = size.get(n, 0) + x["mb"]
             seen[n] = max(seen.get(n, 0), last_active(x))
-    print("\n## Hỏi user muốn GIỮ project nào (truyền vào --keep)")
+    print("\n## Ask the user which projects to KEEP (pass to --keep)")
     for n, m in sorted(size.items(), key=lambda t: -seen[t[0]]):
         days = int((time.time() - seen[n]) / 86400)
-        print(f"  {n}: {m}MB, hoạt động {'trong 24 giờ qua' if days < 1 else f'{days} ngày trước'}" + (" <- có thể đang làm" if days < 7 else ""))
+        print(f"  {n}: {m}MB, active {'in the last 24 hours' if days < 1 else f'{days} day(s) ago'}" + (" <- may be in progress" if days < 7 else ""))
 
 def top(x):
     """Project name shown in the keep question: first folders below the root, down to the project."""
@@ -215,78 +215,78 @@ def rm(d):
 def do(x, dry):
     """Verify once, then delete. Returns the reason when skipped."""
     g, t = x["group"], x["target"]
-    if g in ("blocked", "report"): return x["note"] or "chỉ báo cáo"
+    if g in ("blocked", "report"): return x["note"] or "report only"
     if g in ("build", "deps"):
         kind = "deps" if os.path.basename(t) in ("node_modules", ".venv", "venv") else "build"
         why = verify_project(t, kind)
         if why or dry: return why
         rm(t)
     elif g == "xctest":
-        if "xcodebuild" in procs()[0]: return "xcodebuild đang chạy test"
+        if "xcodebuild" in procs()[0]: return "xcodebuild is running tests"
         if dry: return
         r = run("xcrun", "simctl", "--set", XCT, "delete", "all", t=500)
         if r.returncode: return r.stderr.strip()
     elif g == "derived":
-        if procs()[0] & {"Xcode", "xcodebuild"}: return "Xcode đang mở, tắt Xcode trước"
-        if t != DD or os.path.islink(DD): return "đường dẫn lạ"
+        if procs()[0] & {"Xcode", "xcodebuild"}: return "Xcode is open, quit it first"
+        if t != DD or os.path.islink(DD): return "unexpected path"
         if dry: return
         for e in os.listdir(DD): rm(os.path.join(DD, e))
     elif g == "sim":
-        if not any(d["udid"] == t and d["state"] == "Shutdown" for d in sims()): return "simulator không ở trạng thái tắt"
+        if not any(d["udid"] == t and d["state"] == "Shutdown" for d in sims()): return "simulator is not shut down"
         if dry: return
         r = run("xcrun", "simctl", "erase", t, t=300)
         if r.returncode: return r.stderr.strip()
     elif g == "avd":
-        if any(n.startswith("qemu-system") or n == "emulator" for n in procs()[0]): return "Android Emulator đang chạy"
-        if os.path.dirname(t) != f"{H}/.android/avd": return "đường dẫn lạ"
+        if any(n.startswith("qemu-system") or n == "emulator" for n in procs()[0]): return "Android Emulator is running"
+        if os.path.dirname(t) != f"{H}/.android/avd": return "unexpected path"
         if dry: return
         for f in AVD_FILES:
             if os.path.lexists(os.path.join(t, f)): rm(os.path.join(t, f))
     elif g == "docker-images":
         now = {i[0]: i[2] for i in docker_unused()}
-        if t not in now: return "image đang được dùng hoặc không còn"
+        if t not in now: return "image is in use or already gone"
         if dry: return
         r = run("docker", "rmi", *(now[t].split(",") if now[t] else [t]))  # no -f: docker refuses images in use
         if r.returncode: return r.stderr.strip()
-    else: return "nhóm lạ"
+    else: return "unknown group"
 
 def clean(a):
     try: plan = json.load(open(PLAN))
-    except OSError: sys.exit("Chưa có kết quả quét, chạy scan trước.")
-    if time.time() - plan["time"] > 86400: sys.exit("Kết quả quét đã quá 24 giờ, chạy scan lại.")
-    if a.keep is None: sys.exit("Chưa hỏi user muốn giữ gì. Hỏi trước, rồi chạy lại với --keep ten1,ten2 (hoặc --keep none nếu không giữ gì).")
+    except OSError: sys.exit("No scan results yet. Run scan first.")
+    if time.time() - plan["time"] > 86400: sys.exit("Scan results are over 24 hours old. Run scan again.")
+    if a.keep is None: sys.exit("The user has not been asked what to keep. Ask first, then rerun with --keep name1,name2 (or --keep none to keep nothing).")
     set_roots(plan["roots"])
     keep = [] if a.keep.strip().lower() == "none" else [k.strip().lower() for k in a.keep.split(",") if k.strip()]
-    if not keep and a.keep.strip().lower() != "none": sys.exit("--keep đang trống: ghi tên cần giữ hoặc none.")
+    if not keep and a.keep.strip().lower() != "none": sys.exit("--keep is empty: pass names to keep, or none.")
     text = lambda x: (x["target"] + " " + x["note"]).lower()
     lost = [k for k in keep if not any(k in text(x) for x in plan["items"])]
-    if lost: sys.exit(f"Không thấy mục nào khớp với: {', '.join(lost)}. Kiểm tra lại tên, chưa xóa gì.")
+    if lost: sys.exit(f"Nothing matches: {', '.join(lost)}. Check the names. Nothing was deleted.")
     ids = {int(i) for i in a.ids.split(",")} if a.ids else set()
     groups = set(a.group.split(",")) if a.group else set()
     todo = [x for x in plan["items"] if x["id"] in ids or x["group"] in groups]
     held = [x for x in todo if any(k in text(x) for k in keep)]
     todo = [x for x in todo if x not in held]
-    if held: print(f"GIỮ {len(held)} mục theo --keep, {sum(x['mb'] for x in held)/1024:.1f} GB")
-    if not todo: sys.exit("Không có mục nào để xóa.")
+    if held: print(f"KEEPING {len(held)} items because of --keep, {sum(x['mb'] for x in held)/1024:.1f} GB")
+    if not todo: sys.exit("Nothing to delete.")
     before, ok = df(), []
     def one(x):
         try: return x, do(x, a.dry_run)
-        except Exception as e: return x, f"lỗi: {e}"
+        except Exception as e: return x, f"error: {e}"
     with ThreadPoolExecutor(3) as ex:
         for x, why in ex.map(one, todo):
             if why: print(f"SKIP [{x['id']}] {x['target'].replace(H, '~')}: {why}")
             else: ok.append(x)
-    print(f"{'Sẽ xóa' if a.dry_run else 'Đã xóa'} {len(ok)}/{len(todo)} mục, tối đa {sum(x['mb'] for x in ok)/1024:.1f} GB")
+    print(f"{'Would delete' if a.dry_run else 'Deleted'} {len(ok)}/{len(todo)} items, up to {sum(x['mb'] for x in ok)/1024:.1f} GB")
     if not a.dry_run:
         time.sleep(5)
-        print(f"Ổ trống: {before:.0f} GB -> {df():.0f} GB")
+        print(f"Free space: {before:.0f} GB -> {df():.0f} GB")
 
 p = argparse.ArgumentParser()
 s = p.add_subparsers(dest="cmd", required=True)
 sc = s.add_parser("scan")
-sc.add_argument("--roots", help="thư mục chứa project, cách nhau bằng dấu phẩy")
+sc.add_argument("--roots", help="folders that hold your projects, comma separated")
 c = s.add_parser("clean")
-c.add_argument("--group"); c.add_argument("--ids"); c.add_argument("--keep", help="tên cần giữ, hoặc none"); c.add_argument("--dry-run", action="store_true")
+c.add_argument("--group"); c.add_argument("--ids"); c.add_argument("--keep", help="names to keep, comma separated, or none"); c.add_argument("--dry-run", action="store_true")
 a = p.parse_args()
 if a.cmd == "scan":
     set_roots(a.roots.split(",") if a.roots else None)
