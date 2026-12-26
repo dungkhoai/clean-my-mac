@@ -5,12 +5,16 @@
 A [Claude Code](https://claude.com/claude-code) skill that finds and clears the disk space developers lose to build output, dependencies, simulators and unused Docker images. It asks which projects you're still working on before it deletes anything.
 
 <p align="center">
+  <img src="assets/before-after.svg" alt="Bar chart of a 995 GB disk: about 122 GB free before, 425 GB free after" width="640">
+</p>
+
+<p align="center">
   <img src="assets/storage-after.png" alt="macOS Storage settings showing 424.96 GB available of 994.66 GB" width="640">
 </p>
 
 <p align="center"><em>From about 122 GB free to 425 GB on a 1 TB Mac.</em></p>
 
-> This screenshot is from the hands-on cleanup session that this skill was built from. That session also removed things the script won't touch, such as an old 88 GB Docker Desktop disk. Your result depends on what's on your Mac.
+> The chart uses free space measured before and after; the screenshot was taken afterwards. Both are from the hands-on cleanup session that this skill was built from. That session also removed things the script won't touch, such as an old 88 GB Docker Desktop disk. Your result depends on what's on your Mac.
 
 ## Install
 
